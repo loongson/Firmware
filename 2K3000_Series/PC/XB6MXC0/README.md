@@ -13,4 +13,4 @@ System Information
 	Family: Not Specified
 ```
 The picture of motherboard is as follows:
-#![image](https://github.com/loongson/Firmware/blob/main/Image/XB6MXC0.jpg) // TODO
+![XB6MXC0](../../../Image/XB6MXC0.webp)
