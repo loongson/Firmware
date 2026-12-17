@@ -1,1 +1,2 @@
 see flash file' hash in *zip
+28e3d63e5329a9b73889edd442395cf2dc8b559c1e5ef6c462e965b7b857c927  EDK2608_TD622Z0-V1.1_General_V5.0.0732-stable202611.zip
