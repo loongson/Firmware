@@ -21,7 +21,8 @@ SUFFIXES = {".tar.gz": "archive", ".tar.xz": "archive", ".tar.bz2": "archive",
             ".bin": "image", ".efi": "tool", ".iso": "tool"}
 FW_RE = re.compile(r"(?<![A-Za-z0-9])[vV]\d+(?:\.\d+){2,}(?![.\d])")
 REV_RE = re.compile(r"(?<![A-Za-z0-9])[vV]\d+\.(?:\d+|x)(?:-\d+)?(?![.\d])", re.I)
-STAGE_RE = re.compile(r"(?<![A-Za-z0-9])(?:pre-beta|prestable|stable|beta|rc)\d+(?![A-Za-z0-9])", re.I)
+STAGE_RE = re.compile(r"(?<![A-Za-z0-9])(?:pre-beta|prestable|stable|beta|rc)\d+"
+                      r"(?:(?![A-Za-z0-9])|(?=(?:pll)?(?:dbg|rel)$))", re.I)
 DATE_RE = re.compile(r"(?<![A-Za-z0-9])(20\d{6}(?:\d{6})?)(?![A-Za-z0-9])")
 SUPPORT_RE = re.compile(r"https://[^\s<>\"')]+/helpdesk_bios/?", re.I)
 
@@ -71,8 +72,11 @@ def parse_filename(filename):
     # A two-component revision must not be a truncated firmware version.
     rev = REV_RE.search(stem[:fw.start()] if fw else stem)
     stage = STAGE_RE.search(stem)
-    baseline = re.match(r"(?:UDK\d+|EDK\d+(?:_\d{6})?)(?=[_-])", stem, re.I)
+    edk2_prefix = re.match(r"(?:UDK\d+|EDK\d+(?:_\d{6})?)(?=[_-])", stem, re.I)
     build = re.search(r"(?:^|[_-])(dbg|debug|rel|release)(?=$|[_-])", stem, re.I)
+    if not build and stage:
+        # Legacy filenames join the build suffix directly to the RC baseline.
+        build = re.fullmatch(r"(?:pll)?(dbg|rel)", stem[stage.end():], re.I)
     variants = re.findall(r"(?<![A-Za-z0-9])(?:NoGmem|Gmem|mainline-dvfs)(?![A-Za-z0-9])", stem, re.I)
     role = re.search(r"QEMU_(?:EFI|VARS)", stem, re.I)
     dates = [valid_date(m.group(1)) for m in DATE_RE.finditer(stem)]
@@ -84,7 +88,7 @@ def parse_filename(filename):
     return {"kind": kind, "format": fmt, "version": version,
             "firmware_version": fw.group() if fw else None,
             "hardware_rev": rev.group() if rev else None,
-            "baseline": baseline.group() if baseline else None,
+            "edk2_prefix": edk2_prefix.group() if edk2_prefix else None,
             "rc_baseline": stage_text.lower() if stage_text else None,
             "variant": "+".join(variants) or None,
             "build": ({"debug": "dbg", "release": "rel"}.get(build[1].lower(), build[1].lower()) if build else None),
@@ -210,7 +214,10 @@ def generate(root, metadata=None):
             item = parse_filename(filename)
             overrides = metadata.get("artifacts", {}).get(path, {})
             item["rc_baseline"] = overrides.get("rc_baseline", item["rc_baseline"])
-            item["edk2_baseline"] = overrides.get("edk2_baseline", metadata.get("upstream_baselines", {}).get((item["baseline"] or "").upper()))
+            edk2_prefix = (item["edk2_prefix"] or "").upper()
+            inferred = "stable20" + edk2_prefix[3:] if re.fullmatch(r"EDK[0-9]{2}(?:0[1-9]|1[0-2])", edk2_prefix) else None
+            edk2_baseline = metadata.get("edk2_baselines", {}).get(edk2_prefix, inferred)
+            item["edk2_baseline"] = overrides.get("edk2_baseline", edk2_baseline)
             release = overrides.get("release_date")
             if release:
                 try:
@@ -228,7 +235,7 @@ def generate(root, metadata=None):
         machine["external_only"] = bool(machine["support_url"] and not machine["artifacts"])
         machines.append(machine)
     release_notes = discover_release_notes(tracked, metadata, blob, warnings)
-    return {"schema_version": "3.0", "source_commit": source, "machines": machines,
+    return {"schema_version": "4.0", "source_commit": source, "machines": machines,
             "release_notes": release_notes, "warnings": warnings}
 
 
@@ -241,11 +248,11 @@ def discover_release_notes(tracked, metadata, blob, warnings):
         match = pattern.fullmatch(path)
         if not match:
             continue
-        version, baseline, language = match.groups()
-        baseline, language = baseline.lower(), {"cn": "zh", "en": "en"}[language.lower()]
-        key = (baseline, version.lower())
-        entry = entries.setdefault(key, {"baseline": baseline, "version": version,
-                                        "title": version + "-" + baseline, "documents": {}})
+        version, rc_baseline, language = match.groups()
+        rc_baseline, language = rc_baseline.lower(), {"cn": "zh", "en": "en"}[language.lower()]
+        key = (rc_baseline, version.lower())
+        entry = entries.setdefault(key, {"rc_baseline": rc_baseline, "version": version,
+                                        "title": version + "-" + rc_baseline, "documents": {}})
         collision = (key, language)
         if language in entry["documents"] or collision in conflicts:
             entry["documents"].pop(language, None)
@@ -254,11 +261,11 @@ def discover_release_notes(tracked, metadata, blob, warnings):
         else:
             entry["documents"][language] = path
     for override in metadata.get("release_notes", []):
-        baseline = override["baseline"]
+        rc_baseline = override["rc_baseline"]
         version_match = FW_RE.search(override.get("title", ""))
         version = override.get("version", version_match.group() if version_match else None)
-        key = (baseline, version.lower() if version else None)
-        entry = entries.setdefault(key, {"baseline": baseline, "version": version, "documents": {}})
+        key = (rc_baseline, version.lower() if version else None)
+        entry = entries.setdefault(key, {"rc_baseline": rc_baseline, "version": version, "documents": {}})
         entry["title"] = override["title"]
         entry["default"] = bool(override.get("default", False))
         entry["documents"].update(override.get("documents", {}))
@@ -272,7 +279,7 @@ def discover_release_notes(tracked, metadata, blob, warnings):
             documents[language] = blob + quote(path, safe="/")
         if documents:
             result.append({**entry, "documents": documents})
-    result.sort(key=lambda e: (e["baseline"], e["title"]))
+    result.sort(key=lambda e: (e["rc_baseline"], e["title"]))
     result.sort(key=lambda e: tuple(int(n) for n in e["version"][1:].split("."))
                 if e["version"] else (), reverse=True)
     return result

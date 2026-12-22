@@ -1,9 +1,14 @@
 {
-  "upstream_baselines": {"EDK2602": "stable202602", "UDK2018": "UDK2018"},
+  "edk2_baselines": {
+    "UDK2018": "UDK2018",
+    "UDK2025": "stable202502",
+    "EDK2025": "stable202505",
+    "EDK2_202408": "stable202408"
+  },
   "release_notes": [
-    {"baseline": "stable202605", "title": "V5.0.0529-stable202605", "documents": {"zh": "docs/changelist_V5.0.0529-stable202605.md"}},
-    {"baseline": "stable202602", "title": "V5.0.0431-stable202602", "documents": {"zh": "docs/changelist_V5.0.0431-stable202602.md"}},
-    {"baseline": "stable2511", "title": "V5.0.0343-stable2511", "documents": {"zh": "docs/changelist_V5.0.0343-stable2511.md"}}
+    {"rc_baseline": "stable202605", "title": "V5.0.0529-stable202605", "documents": {"zh": "docs/changelist_V5.0.0529-stable202605.md"}},
+    {"rc_baseline": "stable202602", "title": "V5.0.0431-stable202602", "documents": {"zh": "docs/changelist_V5.0.0431-stable202602.md"}},
+    {"rc_baseline": "stable2511", "title": "V5.0.0343-stable2511", "documents": {"zh": "docs/changelist_V5.0.0343-stable2511.md"}}
   ],
   "machines": {
     "LoongArchVirtMachine": {"category": "VirtualMachine"},
