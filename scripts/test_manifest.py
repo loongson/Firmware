@@ -36,16 +36,23 @@ class FilenameTests(unittest.TestCase):
         artifact = catalog.parse_filename(name)
         metadata = json.loads(Path(__file__).with_name("catalog-metadata.json").read_text())
         self.assertEqual(artifact["rc_baseline"], "stable202411")
-        self.assertEqual(metadata["upstream_baselines"][artifact["baseline"]], "UDK2018")
+        self.assertEqual(metadata["edk2_baselines"][artifact["edk2_prefix"]], "UDK2018")
 
     def test_stage_spelling_not_rewritten(self):
         a = catalog.parse_filename("UDK2018_board_V4.0.05421141-stable202302_dbg.fd")
         self.assertEqual(a["version"], "V4.0.05421141-stable202302")
 
+    def test_legacy_rc_build_suffix(self):
+        for suffix in ("dbg", "rel", "plldbg", "pllrel"):
+            a = catalog.parse_filename("UDK2018_board_stable2311" + suffix + ".fd")
+            self.assertEqual(a["rc_baseline"], "stable2311")
+            self.assertEqual(a["build"], suffix[-3:])
+        self.assertIsNone(catalog.parse_filename("board_stable2311other.fd")["rc_baseline"])
+
     def test_rc_baseline_separate_from_upstream_identifier(self):
         a = catalog.parse_filename("EDK2602_board_V5.0.0639-Stable202608.fd")
         self.assertEqual(a["rc_baseline"], "stable202608")
-        self.assertEqual(a["baseline"], "EDK2602")
+        self.assertEqual(a["edk2_prefix"], "EDK2602")
         self.assertIsNone(catalog.parse_filename("QEMU_EFI.fd")["rc_baseline"])
 
     def test_build_date_calendar_and_boundaries(self):
@@ -112,14 +119,14 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         notes, warnings = self.discover(paths)
         self.assertFalse(warnings)
         self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]["baseline"], "stable202701")
+        self.assertEqual(notes[0]["rc_baseline"], "stable202701")
         self.assertEqual(set(notes[0]["documents"]), {"zh", "en"})
 
     def test_language_is_not_guessed_for_legacy_names(self):
         path = "docs/changelist_V5.0.0343-stable2511.md"
         self.assertEqual(self.discover([path])[0], [])
-        meta = {"release_notes": [{"baseline": "stable2511", "title": "V5.0.0343-stable2511", "documents": {"zh": path}}]}
-        self.assertEqual(self.discover([path], meta)[0][0]["baseline"], "stable2511")
+        meta = {"release_notes": [{"rc_baseline": "stable2511", "title": "V5.0.0343-stable2511", "documents": {"zh": path}}]}
+        self.assertEqual(self.discover([path], meta)[0][0]["rc_baseline"], "stable2511")
 
     def test_same_baseline_versions_are_not_collapsed(self):
         paths = ["docs/changelist_" + version + "-stable202608-CN.md" for version in ("V5.0.0639", "V5.0.0640")]
@@ -132,7 +139,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         notes, warnings = self.discover([a, b])
         self.assertEqual(notes, [])
         self.assertTrue(warnings)
-        meta = {"release_notes": [{"baseline": "stable202608", "title": "V5.0.0639-stable202608", "default": True, "documents": {"zh": b}}]}
+        meta = {"release_notes": [{"rc_baseline": "stable202608", "title": "V5.0.0639-stable202608", "default": True, "documents": {"zh": b}}]}
         notes, _ = self.discover([a, b], meta)
         self.assertEqual(len(notes), 1)
         self.assertTrue(notes[0]["documents"]["zh"].endswith(b))
@@ -253,18 +260,18 @@ class RepositoryTests(unittest.TestCase):
         (self.root / document).write_text("# Release notes")
         self.run_git("add", document)
         self.run_git("commit", "-qm", "release documentation")
-        meta = {"release_notes": [{"baseline": "stable2511", "title": "Release",
+        meta = {"release_notes": [{"rc_baseline": "stable2511", "title": "Release",
                                   "documents": {"zh": document, "en": "docs/missing.md"}}]}
         result = catalog.generate(self.root, meta)
         self.assertEqual(len(result["release_notes"]), 1)
         note = result["release_notes"][0]
-        self.assertEqual(note["baseline"], "stable2511")
+        self.assertEqual(note["rc_baseline"], "stable2511")
         self.assertEqual(list(note["documents"]), ["zh"])
         self.assertIn(result["source_commit"] + "/" + document, note["documents"]["zh"])
         self.assertTrue(any("docs/missing.md" in w for w in result["warnings"]))
 
     def test_release_notes_without_documents_are_omitted(self):
-        meta = {"release_notes": [{"baseline": "stable202608", "title": "Absent",
+        meta = {"release_notes": [{"rc_baseline": "stable202608", "title": "Absent",
                                   "documents": {"zh": "docs/absent.md"}}]}
         self.assertEqual(catalog.generate(self.root, meta)["release_notes"], [])
 
@@ -294,14 +301,30 @@ class RepositoryTests(unittest.TestCase):
         self.assertIsNone(tool["series"])
         self.assertEqual(tool["artifacts"], [])
 
-    def test_upstream_baseline_requires_explicit_mapping(self):
-        unknown = self.machine(catalog.generate(self.root))
-        self.assertTrue(all(a["edk2_baseline"] is None for a in unknown["artifacts"]))
-        meta = {"upstream_baselines": {"EDK2602": "stable202602"}}
+    def test_upstream_baseline_inference_and_override(self):
+        items = {a["path"]: a for a in self.machine(catalog.generate(self.root))["artifacts"]}
+        self.assertEqual(items[self.a]["edk2_baseline"], "stable202602")
+        self.assertIsNone(items[self.group + "/unknown.fd.enc"]["edk2_baseline"])
+        meta = {"edk2_baselines": {"EDK2602": "custom"}}
         known = self.machine(catalog.generate(self.root, meta))
         artifact = next(a for a in known["artifacts"] if a["path"] == self.a)
         self.assertEqual(artifact["rc_baseline"], "stable202608")
-        self.assertEqual(artifact["edk2_baseline"], "stable202602")
+        self.assertEqual(artifact["edk2_baseline"], "custom")
+
+    def test_new_rc_release_with_earlier_edk2_baseline(self):
+        image = self.group + "/EDK2611_Board_V5.0.0800-stable202702_rel.fd"
+        note = "docs/changelist_V5.0.0800-stable202702-EN.md"
+        (self.root / "docs").mkdir()
+        for path in (image, note):
+            (self.root / path).touch()
+        self.run_git("add", image, note)
+        self.run_git("commit", "-qm", "new release")
+        result = catalog.generate(self.root)
+        item = next(a for a in self.machine(result)["artifacts"] if a["path"] == image)
+        self.assertEqual(item["edk2_prefix"], "EDK2611")
+        self.assertEqual(item["edk2_baseline"], "stable202611")
+        self.assertEqual(item["rc_baseline"], "stable202702")
+        self.assertEqual(result["release_notes"][0]["rc_baseline"], item["rc_baseline"])
 
     def test_release_only_from_metadata(self):
         meta = {"artifacts": {self.a: {"release_date": "2026-08-01"}}}

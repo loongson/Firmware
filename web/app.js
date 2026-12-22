@@ -79,6 +79,11 @@ const words = {
     variant: "功能变体",
     mainlineDvfsNote: "mainline-dvfs：供社区主线内核调频支持使用的预览版本。",
     fieldGuide: "固件字段说明",
+    filenameLabels: [
+      ["EDK II 上游基线", "主板型号及硬件版本", "通用版本", "固件版本号", "RC 发布基线"],
+      ["构建类型", "构建时间", "源码提交标识", "功能变体"],
+    ],
+    baselineGuide: "EDK2608 对应 EDK II 上游基线 stable202608。此固件的版本说明按 RC 发布基线 stable202611 归类。",
     relNote: "rel：Release 版本，不包含调试打印信息。",
     dbgNote: "dbg：Debug 版本，包含调试打印信息。",
     noGmemNote: "NoGmem：适用于主板未安装板载显存颗粒的特别定制机型，仅支持外接独立显卡。",
@@ -180,6 +185,11 @@ const words = {
     variant: "Feature variant",
     mainlineDvfsNote: "mainline-dvfs: Preview firmware for CPU frequency scaling support in community mainline kernels.",
     fieldGuide: "Firmware field guide",
+    filenameLabels: [
+      ["EDK II upstream baseline", "Board model and revision", "General build", "Firmware version", "RC baseline"],
+      ["Build type", "Build time", "Source commit", "Feature variant"],
+    ],
+    baselineGuide: "EDK2608 identifies the upstream EDK II baseline stable202608. Release notes for this firmware are grouped by its RC baseline, stable202611.",
     relNote: "rel: Release build without debug logging.",
     dbgNote: "dbg: Debug build with debug logging.",
     noGmemNote: "NoGmem: Custom firmware for special board configurations without onboard graphics-memory chips; only an external discrete graphics card is supported.",
@@ -506,8 +516,14 @@ function selectedModel() {
     return null;
   }
 }
+function rcBaselineKey(value) {
+  // Legacy release notes use stableYYMM instead of stableYYYYMM.
+  return value?.replace(/^stable(?=\d{4}$)/, "stable20");
+}
 function notesFor(a) {
-  const candidates = (catalog.release_notes || []).filter(n => n.baseline === a.rc_baseline);
+  if (!a.rc_baseline) return null;
+  const key = rcBaselineKey(a.rc_baseline);
+  const candidates = (catalog.release_notes || []).filter(n => rcBaselineKey(n.rc_baseline) === key);
   const exact = candidates.filter(n => n.version && a.firmware_version && n.version.toLowerCase() === a.firmware_version.toLowerCase());
   if (exact.length === 1) return exact[0];
   const defaults = candidates.filter(n => n.default === true);
@@ -660,7 +676,22 @@ function renderDetail(m, focus) {
     const guide = el("details", "rules field-guide");
     guide.append(el("summary", "", t("fieldGuide")));
     const guideBody = el("div", "rules-body");
-    for (const key of ["relNote", "dbgNote", "noGmemNote", "mainlineDvfsNote"])
+    const [version, build] = t("filenameLabels");
+    guideBody.append(el("pre", "filename-guide", `EDK2608_XA612A0-v1.0_General_V5.0.0731-stable202611
+   │          │         │        │           │
+   │          │         │        │           └─ ${version[4]}
+   │          │         │        └─ ${version[3]}
+   │          │         └─ ${version[2]}
+   │          └─ ${version[1]}
+   └─ ${version[0]}
+
+dbg_20261222170200_96807d48_mainline-dvfs.fd
+ │         │          │          │
+ │         │          │          └─ ${build[3]}
+ │         │          └─ ${build[2]}
+ │         └─ ${build[1]}
+ └─ ${build[0]}`));
+    for (const key of ["baselineGuide", "relNote", "dbgNote", "noGmemNote", "mainlineDvfsNote"])
       guideBody.append(el("p", "", t(key)));
     guide.append(guideBody);
     view.append(guide);
@@ -685,7 +716,7 @@ function renderReleaseNotes(focus) {
   view.append(back, heading, el("p", "lede", t("notesIntro")), el("aside", "notice", t("notesScope")));
   for (const notes of catalog.release_notes || []) {
     const card = el("article", "external-panel release-note-card");
-    card.append(el("h2", "", notes.title), badge(notes.baseline));
+    card.append(el("h2", "", notes.title), badge(notes.rc_baseline));
     const actions = el("div", "detail-actions");
     const languages = state.lang === "zh" ? ["zh", "en"] : ["en", "zh"];
     let first = true;
